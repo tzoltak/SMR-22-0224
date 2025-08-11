@@ -1,0 +1,477 @@
+---
+title: "Analysis of the simulation results - multilevel regression using factor scores, only conditions where invariance holds"
+author: "Tomasz Żółtak"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+# Introduction
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+library(DT)
+
+results <- read.csv("multilevelNonInvarianceResults_obsInvariant-invariant.csv") %>%
+  mutate(succeeded = observed_errors %in% c("", NA_character_) &
+           observed_warnings %in% c("", NA_character_),
+         invariance = case_when(difLambda == 0 & difTau == 0 ~ "scalar",
+                                difLambda == 0 & difTau != 0 ~ "metric",
+                                TRUE ~ "none") %>%
+           factor(c("none", "metric", "scalar")),
+         nonInvEffectSize = factor(difTau),
+         alpha = nItems*lambda^2/(1 + lambda^2) / 
+           (1 + (nItems - 1)*lambda^2 / (1 + lambda^2)))
+```
+
+## Simulation conditions
+
+The only two factors manipulated in the simulation were:
+
+-   Number of observed indicators for each construct:
+    -   3, which corresponds to a reliability of 0.750; 
+    -   5, which corresponds to a reliability of 0.833;
+    -   10, which corresponds to a reliability of 0.909;
+    -   15, which corresponds to a reliability of 0.938;
+    -   20, which corresponds to a reliability of 0.952;
+-   Number of groups in the analysis: 20 or 40.
+
+Full measurement invariance of all constructs were assumed in the data-generating model.
+
+Factor scores were obtained using *Mplus* software from models with the following specifications:
+
+-   Separate simple (*single-group*) unidimensional CFA for each latent independent variable.
+-   Multigroup CFA assuming full measurement invariance but allowing latent variables expected values and variances to vary across groups for latent dependent variable.
+
+Factor scores were standardized to have mean 0 and standard deviation of 1 in the whole generated dataset before using them to estimate multilevel regression.
+
+Multilevel regressions using factor scores were estimated using function `lmer()` from the R *lme4* package using REML criterion. 95% confidence intervals for estimated parameters were obtained:
+
+-   For all parameters, including standard deviations of random effects, by profiling (restricted) likelihood, using *lme4*'s function `profile()`.
+-   Additionally, only for fixed effects parameters, by using *t* distribution approximation with the Satterthwaite’s approximation for degrees of freedom, using the R package *lmerTest*.
+
+## Other simulation parameters
+
+Other simulation parameters, values of which were hold constant across all the simulation conditions, were:
+
+-   Number of observations within each group: 1000,
+-   Unstandardized factor loading (the same for all observed indicators): 1 (which corresponds to a standardized value of 0.707),
+-   Intercept of observed indicators (the same for all observed indicators): 0,
+-   Individual level fixed effect in equation that includes also group level effects ($γ_{10}$): 0.3,
+-   Individual level fixed effect in equation without group level effects ($γ_{20}$): 0.3,
+-   Correlation of individual level fixed effects ($ρ$): 0.3,
+-   Group level fixed effect on the intercept: 0.3 ($γ_{01}$),
+-   Group level fixed effect on the slope (between-levels interaction - fixed part, $γ_{11}$): 0.2,
+-   Group level random effect on the intercept (i.e. its standard deviation,  $τ_{00}$): 0.3,
+-   Group level random effect on the slope (i.e. its standard deviation) (between-levels interaction - random part, $τ_{11}$): 0.2,
+-   Correlation of the group level random effects: 0.15.
+
+```{r computing_statistics, message=FALSE, warning=FALSE}
+pars <- c("ife1", "ife2", "gfeI", "gfeS", "greI", "greS", "covIS")
+parsDescriptions = list(
+  `ife1` = "Individual level fixed effect in equation that includes also group level effects",
+  `ife2` = "Individual level fixed effect in equation without group level effects",
+  `gfeI` = "Group level fixed effect on the intercept",
+  `gfeS` = "Group level fixed effect on the slope (cross-levels interaction)",
+  `greI` = "Group level random effect on the intercept (i.e. its standard deviation)",
+  `greS` = "Group level random effect on the slope (i.e. its standard deviation)",
+  `covIS` = "Covariance of the group level random effects")
+
+resultsStats <- results %>%
+  group_by(nItems, alpha, m) %>%
+  summarise(across(ends_with("_pe"),
+                   list(nIter = ~n(),
+                        nNA = ~sum(is.na(.)),
+                        mean = ~mean(., na.rm = TRUE),
+                        sd = ~sd(., na.rm = TRUE),
+                        min = ~min(., na.rm = TRUE),
+                        q1 = ~quantile(., 0.25, na.rm = TRUE),
+                        median = ~median(., na.rm = TRUE),
+                        q3 = ~quantile(., 0.75, na.rm = TRUE),
+                        max = ~max(., na.rm = TRUE))),
+            .groups = "drop") %>%
+  pivot_longer(-c(nItems, alpha, m),
+               names_to = c("par", "method", "statistic"),
+               names_pattern = "^(.*)_(obs)_pe_(nIter|nNA|mean|sd|min|q1|median|q3|max)$",
+               values_to = "value") %>%
+  pivot_wider(names_from = statistic, values_from = value) %>%
+  left_join(results %>%
+              select(any_of(pars)) %>%
+              distinct() %>%
+              pivot_longer(everything(),
+                           names_to = "par", values_to = "trueValue"),
+            by = "par") %>%
+  select(par, nItems, alpha, m, method, nIter, nNA, trueValue, everything()) %>%
+  mutate(par = factor(par, pars)) %>%
+  arrange(par)
+
+results <- results %>%
+  filter(observed_errors %in% c("", NA_character_),
+         observed_warnings %in% c("", NA_character_)) %>%
+  select(nItems, alpha, m, iter,
+         matches("_(pe|[lu]95ci_prof|[lu]95ci_appr)$")) %>%
+  pivot_longer(matches("_(pe|[lu]95ci_prof|[lu]95ci_appr)$"),
+               names_to = c("par", "what"),
+               names_pattern = "^(.+)_obs_(.+)$", values_to = "estimate") %>%
+  pivot_wider(names_from = what, values_from = estimate) %>%
+  left_join(results %>%
+              select(ife1:greS, covIS, -corIfe) %>%
+              distinct() %>%
+              pivot_longer(everything(), names_to = "par",
+                           values_to = "value"),
+            by = "par") %>%
+  mutate(error = pe - value,
+         covered_prof = value >= l95ci_prof & value <= u95ci_prof,
+         covered_appr = value >= l95ci_appr & value <= u95ci_appr)
+
+resultsAggregates <- results %>%
+  group_by(nItems, alpha, m, par) %>%
+  summarise(trueValue = value[1],
+            mean = mean(pe),
+            bias = mean(error),
+            relativeBias = bias / trueValue,
+            MAE = mean(abs(error)),
+            RMSE = mean(error^2)^0.5,
+            coverage_prof = mean(covered_prof),
+            coverage_appr = mean(covered_appr),
+            SE = sd(pe),
+            meanSE = SE / n()^0.5,
+            coverageUnbiased_prof = mean(value >= (l95ci_prof - bias) &
+                                           value <= (u95ci_prof - bias)),
+            coverageUnbiased_appr = mean(value >= (l95ci_appr - bias) &
+                                           value <= (u95ci_appr - bias)),
+            .groups = "drop")
+```
+
+# General findings
+
+## Bias
+
+There are two general patterns of relationship between reliability and (relative) bias:
+
+1.    For both individual level fixed effects, as well as for the cross-level interaction effect and random effect for the slope there is a negative bias.
+          -   The lower the reliability, the larger (i.e. more negative) the bias is.
+          -   This relationship between reliability and bias is fairly linear (however, with some discrepancy with regards to the fixed effect for predictor involved in multilevel interaction in case of 20 groups; I'm not sure why this happens).
+          -   It is analogous to the effect of shrinking the slope coefficient towards 0 in OLS while having error in the predictor. The difference is that in OLS bias approaches 0 with reliability approaching 1 while in our case extrapolation of results leads to predictions of small negative biases even with perfect reliability.
+          -   Quite similar pattern holds for covariance of the random effects (for the intercept and for the slope), however estimates of this parameters are fairly unstable (have large RMSE) and it seems that even 1000 iterations are not enough to estimate the size of the bias precisely.
+          
+2.    Both group-level predictor fixed effect and random effect for the intercept are considerably upward biased with lower reliability (bare in mind that the lowest reliability we consider here is 0.75), although the absolute size of the relative bias is lower comparing to slope coefficients.
+      -   The relationship of bias with reliability is linear and decreasing.
+      -   However, bias does not approach 0 with reliability approaching 1. Instead around reliability of 0.92 bias becomes negative and becomes more negative with reliability increases further.
+
+One may note that the number of groups have either very small (group-level fixed effect, random effect for the intercept) or no clear effect at all on the size of the bias.
+
+## CIs coverage:
+
+-   Approximating using the t distribution and the Satterthwaite’s correction for df seems to do a little better job than profiling likelihood (if it can be used, i.e. for fixed effects).
+-   Coverage for the group-level fixed effect and random effect for the intercept are good irrespective the reliability.
+    -   Please note that in our model group-level predictor is measured **without** an error.
+-   For other parameters the coverage seems to approach its nominal value with the growing reliability, however:
+    -   The number of groups is important factor that has a paradoxical effect -  the higher the number of groups, the worse the coverage (but please note that the gap in coverage between different number of groups closes while reliability approaches 1). With 40 groups and reliability below .9 the coverage is really bad.
+    -   In case of 3 and 5 items per construct coverage is generally unacceptably low.
+    -   The worst (really, really bad!) coverage regards individual-level fixed effect for the predictor that is not involved in cross-level interactions. It stays below 20% even with reliability ~0.95.
+
+```{r plotting, results='asis', fig.width=18, fig.height=10}
+baseSize = 18
+interpretations <- list(
+  ife1 = "",
+  ife2 = "",
+  gfeI = "",
+  gfeS = "",
+  greI = "",
+  greS = "",
+  covIS = "")
+
+limitsFe = resultsAggregates %>%
+    filter(par %in% c("ife1", "ife2", "gfeI", "gfeS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE,
+                       coverage_prof, coverage_appr,
+                       coverageUnbiased_prof, coverageUnbiased_appr),
+                     list(min = min, max = max))) %>%
+  as.list()
+limitsRe = resultsAggregates %>%
+    filter(par %in% c("greI", "greS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE,
+                       coverage_prof, coverage_appr,
+                       coverageUnbiased_prof, coverageUnbiased_appr),
+                     list(min = min, max = max))) %>%
+  as.list()
+limits <- list(
+  ife1 = limitsFe,
+  ife2 = limitsFe,
+  gfeI = limitsFe,
+  gfeS = limitsFe,
+  greI = limitsRe,
+  greS = limitsRe,
+  covIS = lapply(limitsFe, function(x) {return(NA)}))
+plotsForPaper <- as.list(setdiff(pars, "covIS"))
+names(plotsForPaper) <- unlist(plotsForPaper)
+for (i in pars) {
+  cat("\n\n# ", i, "\n\n", parsDescriptions[[i]], "\n\n", sep = "")
+
+  # cat("\n\n## Bias\n\n")
+  pbn <- ggplot(resultsAggregates %>%
+                  filter(par == i),
+                aes(nItems, bias, color = factor(m))) +
+    geom_hline(yintercept = 0,
+               color = "black", linetype = "solid", linewidth = 0.6) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 5) +
+    scale_x_continuous("Number of observed indicators per construst",
+                       breaks = c(3, 5, 10, 15, 20), minor_breaks = NULL) +
+    scale_y_continuous("Bias",
+                       limits = c(limits[[i]][["bias_min"]],
+                                  limits[[i]][["bias_max"]])) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    ggtitle(paste0("Bias")) +
+    theme_bw(base_size = baseSize)
+  pba <- ggplot(resultsAggregates %>%
+                  filter(par == i),
+                aes(alpha, bias, color = factor(m))) +
+    geom_hline(yintercept = 0,
+               color = "black", linetype = "solid", linewidth = 0.6) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 5) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous(NULL, # "Bias",
+                       limits = c(limits[[i]][["bias_min"]],
+                                  limits[[i]][["bias_max"]]),
+                       labels = NULL) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    # ggtitle(paste0("Bias")) +
+    theme_bw(base_size = baseSize)
+  prbn <- ggplot(resultsAggregates %>%
+                   filter(par == i),
+                 aes(nItems, relativeBias, color = factor(m))) +
+    geom_hline(yintercept = 0,
+               color = "black", linetype = "solid", linewidth = 0.6) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 5) +
+    scale_x_continuous("Number of observed indicators per construst",
+                       breaks = c(3, 5, 10, 15, 20), minor_breaks = NULL) +
+    scale_y_continuous("Relative bias",
+                       limits = c(limits[[i]][["relativeBias_min"]],
+                                  limits[[i]][["relativeBias_max"]]),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    ggtitle(paste0("Relative bias")) +
+    theme_bw(base_size = baseSize)
+  prba <- ggplot(resultsAggregates %>%
+                   filter(par == i),
+                 aes(alpha, relativeBias, color = factor(m))) +
+    geom_hline(yintercept = 0,
+               color = "black", linetype = "solid", linewidth = 0.6) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 5) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous(NULL, # "Relative bias",
+                       limits = c(limits[[i]][["relativeBias_min"]],
+                                  limits[[i]][["relativeBias_max"]]),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    # ggtitle(paste0("Relative bias")) +
+    theme_bw(base_size = baseSize)
+  # cat("\n\n## RMSE\n\n")
+  prmsen <- ggplot(resultsAggregates %>%
+                     filter(par == i),
+                   aes(nItems, RMSE, color = factor(m))) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 5) +
+    scale_x_continuous("Number of observed indicators per construst",
+                       breaks = c(3, 5, 10, 15, 20), minor_breaks = NULL) +
+    scale_y_continuous("RMSE",
+                       limits = c(limits[[i]][["RMSE_min"]],
+                                  limits[[i]][["RMSE_max"]]),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    ggtitle(paste0("RMSE")) +
+    theme_bw(base_size = baseSize)
+  prmsea <- ggplot(resultsAggregates %>%
+                  filter(par == i),
+                aes(alpha, RMSE, color = factor(m))) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 5) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous(NULL, # "RMSE",
+                       limits = c(limits[[i]][["RMSE_min"]],
+                                  limits[[i]][["RMSE_max"]]),
+                       NULL) + # labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    # ggtitle(paste0("RMSE")) +
+    theme_bw(base_size = baseSize)
+  # cat("\n\n## 95% CI coverage\n\n")
+  pcicn <- ggplot(resultsAggregates %>%
+                    filter(par == i) %>%
+                    select(nItems, alpha, m, starts_with("coverage_")) %>%
+                    pivot_longer(starts_with("coverage_"),
+                                 names_to = "method", values_to = "coverage",
+                                 names_prefix = "coverage_") %>%
+                    filter(!is.na(coverage)) %>%
+                    mutate(method = factor(method, c("prof", "appr"),
+                                           c("Profiling\nlikelihood",
+                                             "t distrib.\napproximation")) %>%
+                             droplevels()),
+                  aes(nItems, coverage, color = factor(m), shape = method,
+                      linetype = method)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 5) +
+    geom_line(linewidth = 1.2) +
+    scale_x_continuous("Number of observed indicators per construst",
+                       breaks = c(3, 5, 10, 15, 20), minor_breaks = NULL) +
+    scale_y_continuous("95% CI coverage",
+                       limits = c(limits[[i]][["coverage_prof_min"]], 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    scale_shape("Method") +
+    scale_linetype("Method") +
+    ggtitle(paste0("95% CI coverage")) +
+    theme_bw(base_size = baseSize)
+  pcica <- ggplot(resultsAggregates %>%
+                    filter(par == i) %>%
+                    select(nItems, alpha, m, starts_with("coverage_")) %>%
+                    pivot_longer(starts_with("coverage_"),
+                                 names_to = "method", values_to = "coverage",
+                                 names_prefix = "coverage_") %>%
+                    filter(!is.na(coverage)) %>%
+                    mutate(method = factor(method, c("prof", "appr"),
+                                           c("Profiling\nlikelihood",
+                                             "t distrib.\napproximation")) %>%
+                             droplevels()),
+                  aes(alpha, coverage, color = factor(m), shape = method,
+                      linetype = method)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 5) +
+    geom_line(linewidth = 1.2) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous(NULL, # "95% CI coverage",
+                       limits = c(limits[[i]][["coverage_prof_min"]], 1),
+                       labels = NULL) + # ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    scale_shape("Method") +
+    scale_linetype("Method") +
+    #ggtitle(paste0("95% CI coverage")) +
+    theme_bw(base_size = baseSize)
+  # cat("\n\n## Unbiased 95% CI coverage\n\n")
+  pucicn <- ggplot(resultsAggregates %>%
+                     filter(par == i) %>%
+                     select(nItems, alpha, m, starts_with("coverage")) %>%
+                     pivot_longer(starts_with("coverageUnbiased_"),
+                                  names_to = "method", values_to = "coverage",
+                                  names_prefix = "coverageUnbiased_") %>%
+                     filter(!is.na(coverage)) %>%
+                     mutate(method = factor(method, c("prof", "appr"),
+                                            c("Profiling\nlikelihood",
+                                              "t distrib.\napproximation")) %>%
+                              droplevels()),
+                   aes(nItems, coverage, color = factor(m), shape = method,
+                       linetype = method)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 5) +
+    geom_line(linewidth = 1.2) +
+    scale_x_continuous("Number of observed indicators per construst",
+                       breaks = c(3, 5, 10, 15, 20), minor_breaks = NULL) +
+    scale_y_continuous("95% CI coverage",
+                       limits = c(limits[[i]][["coverage_prof_min"]], 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    scale_shape("Method") +
+    scale_linetype("Method") +
+    ggtitle(paste0("95% CI coverage")) +
+    theme_bw(base_size = baseSize)
+  pucica <- ggplot(resultsAggregates %>%
+                     filter(par == i) %>%
+                     select(nItems, alpha, m, starts_with("coverageUnbiased_")) %>%
+                     pivot_longer(starts_with("coverage"),
+                                  names_to = "method", values_to = "coverage",
+                                  names_prefix = "coverageUnbiased_") %>%
+                     filter(!is.na(coverage)) %>%
+                     mutate(method = factor(method, c("prof", "appr"),
+                                            c("Profiling\nlikelihood",
+                                              "t distrib.\napproximation")) %>%
+                              droplevels()),
+                   aes(alpha, coverage, color = factor(m), shape = method,
+                       linetype = method)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 5) +
+    geom_line(linewidth = 1.2) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous(NULL, # "95% CI coverage",
+                       limits = c(limits[[i]][["coverage_prof_min"]], 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    scale_shape("Method") +
+    scale_linetype("Method") +
+    #ggtitle(paste0("95% CI coverage")) +
+    theme_bw(base_size = baseSize)
+  plot(prba + pucica)
+  # cat("\n\n## Interpretation\n\n", interpretations[[i]], "\n\n", sep = "")
+  if (i %in% names(plotsForPaper)) {
+    plotsForPaper[[i]] <- ggplot(resultsAggregates %>%
+                                   filter(par == i),
+                                 aes(alpha, relativeBias, color = factor(m))) +
+      geom_hline(yintercept = 0,
+                 color = "black", linetype = "solid", linewidth = 0.6) +
+      geom_line(linewidth = 1.2, linetype = "dashed") +
+      geom_point(size = 3) +
+      scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+      scale_y_continuous("Relative bias",
+                         limits = c(limits[[i]][["relativeBias_min"]],
+                                    limits[[i]][["relativeBias_max"]]),
+                         labels = ~paste0(100*., "%")) +
+      scale_colour_manual("Number\nof groups",
+                          values = grey(c(0, 0.5))) +
+      theme_bw(base_size = 10) +
+      ggtitle(paste(strwrap(parsDescriptions[[i]], 38), collapse = "\n"))
+  }
+}
+```
+
+# Plot for paper
+
+```{r plot-for-paper, fig.height=10}
+(plotsForPaper[[1]] + plotsForPaper[[2]]) /
+  (plotsForPaper[[3]] + plotsForPaper[[4]]) /
+  (plotsForPaper[[5]] + plotsForPaper[[6]]) +
+  plot_layout(guides = 'collect')
+```
+
+# Table of summary statistics
+
+```{r summary-statistics}
+resultsAggregates %>%
+  select(par, everything()) %>%
+  mutate(par = droplevels(factor(par, pars))) %>%
+  rename(Parameter = par, Reliability = alpha) %>%
+  datatable(caption = paste0("Table 2. Summary statistics"),
+                   rownames = FALSE, filter = "top",
+                   options = list(paging = FALSE, searching = TRUE)) %>%
+         formatRound(c("Reliability"), digits = 2) %>%
+         formatRound(c("mean", "bias", "MAE", "RMSE", "SE"),
+                     digits = 3) %>%
+         formatRound(c("meanSE"),
+                     digits = 4) %>%
+         formatPercentage(c("relativeBias", "coverage_prof", "coverage_appr",
+                            "coverageUnbiased_prof", "coverageUnbiased_appr"),
+                          digits = 1)
+```

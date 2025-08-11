@@ -1,0 +1,327 @@
+---
+title: "Challenges in Multilevel Modeling: Cross-Group Measurement Noninvariance and Measurement Errors. A Monte Carlo Simulation Study<br/><br/>Appendix 2: Detailed results of analysis using factor scores in invariant conditions"
+author: "Artur Pokropek, Tomasz Żółtak, Eldad Davidov, Bart Meuleman and Peter Schmidt"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+library(DT)
+
+results <- read.csv("multilevelNonInvarianceResults_obsInvariant-invariant.csv") %>%
+  mutate(succeeded = observed_errors %in% c("", NA_character_) &
+           observed_warnings %in% c("", NA_character_),
+         invariance = case_when(difLambda == 0 & difTau == 0 ~ "scalar",
+                                difLambda == 0 & difTau != 0 ~ "metric",
+                                TRUE ~ "none") %>%
+           factor(c("none", "metric", "scalar")),
+         nonInvEffectSize = factor(difTau),
+         alpha = nItems*lambda^2/(1 + lambda^2) / 
+           (1 + (nItems - 1)*lambda^2 / (1 + lambda^2)))
+```
+
+# Simulation conditions
+
+## Manipulated parameters
+
+The only two factors manipulated in the simulation were:
+
+-   Number of observed indicators for each construct:
+    -   3, which corresponds to a reliability of 0.750; 
+    -   5, which corresponds to a reliability of 0.833;
+    -   10, which corresponds to a reliability of 0.909;
+    -   15, which corresponds to a reliability of 0.938;
+    -   20, which corresponds to a reliability of 0.952;
+-   Number of groups in the analysis: 20 or 40.
+
+Full measurement invariance of all constructs were assumed in the data-generating model.
+
+Factor scores were obtained using *Mplus* software from models with the following specifications:
+
+-   Separate simple (*single-group*) unidimensional CFA for each latent independent variable.
+-   Multigroup CFA assuming full measurement invariance but allowing latent variables expected values and variances to vary across groups for latent dependent variable.
+
+Factor scores were standardized to have mean 0 and standard deviation of 1 in the whole generated dataset before using them to estimate multilevel regression.
+
+Multilevel regressions using factor scores were estimated using function `lmer()` from the R *lme4* package using REML criterion. 95% confidence intervals for estimated parameters were obtained:
+
+-   For all parameters, including standard deviations of random effects, by profiling (restricted) likelihood, using *lme4*'s function `profile()`.
+-   Additionally, only for fixed effects parameters, by using *t* distribution approximation with the Satterthwaite’s approximation for degrees of freedom, using the R package *lmerTest*.
+
+## Other parameters
+
+Other simulation parameters, values of which were hold constant across all the simulation conditions, were:
+
+-   Number of observations within each group: 1000,
+-   Unstandardized factor loading (the same for all observed indicators): 1 (which corresponds to a standardized value of 0.707),
+-   Intercept of observed indicators (the same for all observed indicators): 0,
+-   Individual level fixed effect in equation that includes also group level effects ($γ_{10}$): 0.3,
+-   Individual level fixed effect in equation without group level effects ($γ_{20}$): 0.3,
+-   Correlation of individual level fixed effects ($ρ$): 0.3,
+-   Group level fixed effect on the intercept: 0.3 ($γ_{01}$),
+-   Group level fixed effect on the slope (between-levels interaction - fixed part, $γ_{11}$): 0.2,
+-   Group level random effect on the intercept (i.e. its standard deviation,  $\sqrt{τ_{00}}$): 0.3,
+-   Group level random effect on the slope (i.e. its standard deviation) (between-levels interaction - random part, $\sqrt{τ_{11}}$): 0.2,
+-   Correlation of the group level random effects ${τ_{01}}\over{\sqrt{τ_{00}τ_{11}}}$: 0.15.
+
+## Number of iterations
+
+For each simulation condition, 1000 iterations were performed.
+
+```{r computing_statistics, message=FALSE, warning=FALSE}
+pars <- c("ife1", "ife2", "gfeI", "gfeS", "greI", "greS", "covIS")
+parsDescriptions = list(
+  `ife1` = "Individual level fixed effect in equation that includes also group level effects",
+  `ife2` = "Individual level fixed effect in equation without group level effects",
+  `gfeI` = "Group level fixed effect on the intercept",
+  `gfeS` = "Group level fixed effect on the slope (cross-levels interaction)",
+  `greI` = "Group level random effect on the intercept (i.e. its standard deviation)",
+  `greS` = "Group level random effect on the slope (i.e. its standard deviation)")
+
+resultsStats <- results %>%
+  group_by(nItems, alpha, m) %>%
+  summarise(across(ends_with("_pe"),
+                   list(nIter = ~n(),
+                        nNA = ~sum(is.na(.)),
+                        mean = ~mean(., na.rm = TRUE),
+                        sd = ~sd(., na.rm = TRUE),
+                        min = ~min(., na.rm = TRUE),
+                        q1 = ~quantile(., 0.25, na.rm = TRUE),
+                        median = ~median(., na.rm = TRUE),
+                        q3 = ~quantile(., 0.75, na.rm = TRUE),
+                        max = ~max(., na.rm = TRUE))),
+            .groups = "drop") %>%
+  pivot_longer(-c(nItems, alpha, m),
+               names_to = c("par", "method", "statistic"),
+               names_pattern = "^(.*)_(obs)_pe_(nIter|nNA|mean|sd|min|q1|median|q3|max)$",
+               values_to = "value") %>%
+  pivot_wider(names_from = statistic, values_from = value) %>%
+  left_join(results %>%
+              select(any_of(pars)) %>%
+              distinct() %>%
+              pivot_longer(everything(),
+                           names_to = "par", values_to = "trueValue"),
+            by = "par") %>%
+  select(par, nItems, alpha, m, method, nIter, nNA, trueValue, everything()) %>%
+  mutate(par = factor(par, pars)) %>%
+  arrange(par)
+
+results <- results %>%
+  filter(observed_errors %in% c("", NA_character_),
+         observed_warnings %in% c("", NA_character_)) %>%
+  select(nItems, alpha, m, iter,
+         matches("_(pe|[lu]95ci_prof|[lu]95ci_appr)$")) %>%
+  pivot_longer(matches("_(pe|[lu]95ci_prof|[lu]95ci_appr)$"),
+               names_to = c("par", "what"),
+               names_pattern = "^(.+)_obs_(.+)$", values_to = "estimate") %>%
+  pivot_wider(names_from = what, values_from = estimate) %>%
+  left_join(results %>%
+              select(ife1:greS, covIS, -corIfe) %>%
+              distinct() %>%
+              pivot_longer(everything(), names_to = "par",
+                           values_to = "value"),
+            by = "par") %>%
+  mutate(error = pe - value,
+         covered_prof = value >= l95ci_prof & value <= u95ci_prof,
+         covered_appr = value >= l95ci_appr & value <= u95ci_appr)
+
+resultsAggregates <- results %>%
+  group_by(nItems, alpha, m, par) %>%
+  summarise(trueValue = value[1],
+            mean = mean(pe),
+            bias = mean(error),
+            relativeBias = bias / trueValue,
+            MAE = mean(abs(error)),
+            RMSE = mean(error^2)^0.5,
+            coverage_prof = mean(covered_prof),
+            coverage_appr = mean(covered_appr),
+            SE = sd(pe),
+            meanSE = SE / n()^0.5,
+            coverageUnbiased_prof = mean(value >= (l95ci_prof - bias) &
+                                           value <= (u95ci_prof - bias)),
+            coverageUnbiased_appr = mean(value >= (l95ci_appr - bias) &
+                                           value <= (u95ci_appr - bias)),
+            .groups = "drop")
+```
+
+```{r plotting_setup}
+baseSize = 10
+
+limitsFe = resultsAggregates %>%
+    filter(par %in% c("ife1", "ife2", "gfeI", "gfeS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE,
+                       coverage_prof, coverage_appr,
+                       coverageUnbiased_prof, coverageUnbiased_appr),
+                     list(min = min, max = max))) %>%
+  as.list()
+limitsRe = resultsAggregates %>%
+    filter(par %in% c("greI", "greS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE,
+                       coverage_prof, coverage_appr,
+                       coverageUnbiased_prof, coverageUnbiased_appr),
+                     list(min = min, max = max))) %>%
+  as.list()
+limits <- list(
+  ife1 = limitsFe,
+  ife2 = limitsFe,
+  gfeI = limitsFe,
+  gfeS = limitsFe,
+  greI = limitsRe,
+  greS = limitsRe,
+  covIS = lapply(limitsFe, function(x) {return(NA)}))
+```
+
+# Coverage of unbiased 95% CIs - graphs
+
+```{r plotting_coverage_unbiased, fig.width=10, fig.height=10}
+plots <- vector(mode = "list", length = length(parsDescriptions))
+for (i in names(parsDescriptions)) {
+  plots[[which(i == names(parsDescriptions))]] <-
+    ggplot(resultsAggregates %>%
+                    filter(par == i) %>%
+                    select(nItems, alpha, m, starts_with("coverageUnbiased")) %>%
+                    pivot_longer(starts_with("coverageUnbiased"),
+                                 names_to = "method", values_to = "coverage",
+                                 names_prefix = "coverageUnbiased_") %>%
+                    filter(!is.na(coverage)) %>%
+                    mutate(method = factor(method, c("prof", "appr"),
+                                           c("Profiling\nlikelihood",
+                                             "t distrib.\napproximation")) %>%
+                             droplevels()),
+                  aes(alpha, coverage, color = factor(m), shape = method,
+                      linetype = method)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 3) +
+    geom_line(linewidth = 1.2) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous("Unbiased 95% CI coverage",
+                       limits = c(min(limits[[i]][["coverageUnbiased_prof_min"]], 0.9), 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    scale_shape("Method") +
+    scale_linetype("Method") +
+    ggtitle(paste(strwrap(parsDescriptions[[i]], 38), collapse = "\n")) +
+    theme_bw(base_size = baseSize)
+}
+(plots[[1]] + plots[[2]]) /
+  (plots[[3]] + plots[[4]]) /
+  (plots[[5]] + plots[[6]]) +
+  plot_layout(guides = 'collect')
+```
+
+# Coverage of 95% CIs - graphs
+
+```{r plotting_coverage, fig.width=10, fig.height=10}
+plots <- vector(mode = "list", length = length(parsDescriptions))
+for (i in names(parsDescriptions)) {
+  plots[[which(i == names(parsDescriptions))]] <-
+    ggplot(resultsAggregates %>%
+             filter(par == i) %>%
+             select(nItems, alpha, m, starts_with("coverage_")) %>%
+             pivot_longer(starts_with("coverage_"),
+                          names_to = "method", values_to = "coverage",
+                          names_prefix = "coverage_") %>%
+             filter(!is.na(coverage)) %>%
+             mutate(method = factor(method, c("prof", "appr"),
+                                    c("Profiling\nlikelihood",
+                                      "t distrib.\napproximation")) %>%
+                      droplevels()),
+           aes(alpha, coverage, color = factor(m), shape = method,
+               linetype = method)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 3) +
+    geom_line(linewidth = 1.2) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous("95% CI coverage",
+                       limits = c(min(limits[[i]][["coverage_prof_min"]], 0.9), 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    scale_shape("Method") +
+    scale_linetype("Method") +
+    ggtitle(paste(strwrap(parsDescriptions[[i]], 38), collapse = "\n")) +
+    theme_bw(base_size = baseSize)
+}
+(plots[[1]] + plots[[2]]) /
+  (plots[[3]] + plots[[4]]) /
+  (plots[[5]] + plots[[6]]) +
+  plot_layout(guides = 'collect')
+```
+
+# RMSE - graphs
+
+```{r plotting_RMSE, fig.width=10, fig.height=10}
+plots <- vector(mode = "list", length = length(parsDescriptions))
+for (i in names(parsDescriptions)) {
+  plots[[which(i == names(parsDescriptions))]] <-
+    ggplot(resultsAggregates %>%
+             filter(par == i),
+           aes(alpha, RMSE, color = factor(m))) +
+    geom_line(linewidth = 1.2, linetype = "dashed") +
+    geom_point(size = 3) +
+    scale_x_continuous("Reliability", limits = c(NA_real_, 1)) +
+    scale_y_continuous("RMSE",
+                       limits = c(limits[[i]][["RMSE_min"]],
+                                  limits[[i]][["RMSE_max"]]),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Number\nof groups",
+                        values = grey(c(0, 0.5))) +
+    ggtitle(paste(strwrap(parsDescriptions[[i]], 38), collapse = "\n")) +
+    theme_bw(base_size = baseSize)
+}
+(plots[[1]] + plots[[2]]) /
+  (plots[[3]] + plots[[4]]) /
+  (plots[[5]] + plots[[6]]) +
+  plot_layout(guides = 'collect')
+```
+
+# Summary table
+
+```{r summary-statistics}
+tab <- resultsAggregates %>%
+  select(par, everything()) %>%
+  mutate(par = droplevels(factor(par,
+                                 c("ife1", "ife2", "gfeI", "gfeS", "greI",
+                                   "greS", "covIS", "corIfe"),
+                                 c("γ_10", "γ_20", "γ_01", "γ_11", "sqrt(τ_00)",
+                                   "sqrt(τ_11)", "τ_01/sqrt(τ_00 τ_11)", "ρ")))) %>%
+  rename(Parameter = par, Reliability = alpha,
+         "Number of items" = nItems,
+         "Number of groups" = m,
+         "True value" = trueValue,
+         "Mean estimated value" = mean,
+         Bias = bias, "Relative bias" = relativeBias,
+         "Coverage of 95% profiled CIs" = coverage_prof,
+         "Coverage of 95% approx. t distrib. CIs" = coverage_appr,
+         "Coverage of bias-corrected 95% profiled CIs" = coverageUnbiased_prof,
+         "Coverage of bias-corrected 95% approx. t distrib. CIs" =
+           coverageUnbiased_appr,
+         "Standard deviation of point estimates" = SE,
+         "Mean estimated value SE" = meanSE)
+write.csv(tab, "appendix3-detailed-results.csv", row.names = FALSE, na = "")
+datatable(tab,
+          caption = paste0("Table A2. Summary statistics of parameters across simulation conditions - analysis using factor scores in invariant conditions"),
+          rownames = FALSE, filter = "top",
+          options = list(paging = FALSE, searching = TRUE)) %>%
+  formatRound(c("Reliability"), digits = 2) %>%
+  formatRound(c("Mean estimated value", "Bias", "MAE", "RMSE",
+                "Standard deviation of point estimates"),
+              digits = 3) %>%
+  formatRound(c("Mean estimated value SE"), digits = 4) %>%
+  formatPercentage(c("Relative bias", "Coverage of 95% profiled CIs",
+                     "Coverage of 95% approx. t distrib. CIs",
+                     "Coverage of bias-corrected 95% profiled CIs",
+                     "Coverage of bias-corrected 95% approx. t distrib. CIs"),
+                   digits = 1)
+```

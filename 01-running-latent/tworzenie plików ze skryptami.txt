@@ -1,0 +1,25 @@
+
+whichConditions <- nIter <- vector(mode = "list", length = length(files))
+names(whichConditions) <- names(nIter) <- sub("^multilevelNonInvarianceResults_latent", "", files)
+for (f in seq_along(files)) {
+  data <- count(read.csv(files[f])[, names(conditions)],
+                across(all_of(names(conditions))), name = "nIter")
+  temp <- conditions %>%
+    mutate(lp = 1L:n()) %>%
+    inner_join(data, by = names(conditions))
+  whichConditions[[f]] <- temp$lp
+  nIter[[f]] <- max(temp$nIter)
+}
+
+for (f in seq_along(files)) {
+  writeLines(c("library(multilevInv)",
+               paste0("conditions <- conditions[c(", paste(whichConditions[[f]], collapse = ", "),"), ]"),
+               "",
+               "set.seed(NA_integer_)",
+               "Sys.time()",
+               paste0("run_simulation(conditions, nIterPerCond = ", nIter[f], "L,"),
+               "               estimateMLR = TRUE, estimateBayes = FALSE,",
+               paste0('               estimateObserved = FALSE, suffix = "_latent', sub("\\.csv$", "", names(nIter)[f]), '")')),
+             paste0("simulationLatentPart", sub("csv$", "R", names(nIter)[f])))
+
+}

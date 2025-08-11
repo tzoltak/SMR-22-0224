@@ -1,0 +1,372 @@
+---
+title: "Analysis of the simulation results"
+author: "Tomasz Żółtak"
+date: "14.11.2021"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+# Introduction
+
+```{r setup, include=FALSE}
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(DT)
+
+results <- read.csv("multilevelNonInvarianceResults_latent.csv") %>%
+  mutate(invariance = factor(invariance, c("configural", "metric", "scalar")),
+         nonInvEffectSize = factor(nonInvEffectSize))
+```
+
+## Simulation conditions
+
+Simulation conditions were defined by crossing several factors:
+
+-   `nNonInvItems` - number of non-invariant items (in groups that are Affected by the non-invariance): 1 or 2;
+-   `pctGroupsAffected` - share of groups Affected by the non-invariance: 0, 0.25, 0.5, 0.75, 1 (all);
+-   `nonInv` - which variables are Affected by the non-invariance: all, only independent variables, only the dependent variable;
+-   `invariance` type of the non-invariance: metric or scalar;
+-   `nonInvEffectSize` - size of the non-invariance effect: 0.3 or 0.6; in case of scalar invariance or lack of even a scalar invariance this value was added to or subtracted from the *invariant* value of intercept parameter of non-invariant items (in groups that were Affected by the non-invariance); moreover, in case of the lack of even a scalar invariance, this value was added to or subtracted from the *invariant* value of unstandardized loading parameter of non-invariant items (in groups that were Affected by the non-invariance);
+-   `m` - number of groups in the analysis: 20 or 40.
+
+Moreover, two additional conditions were defined to cover metric invariance for 20 and 40 groups in the analysis. These two specific conditions serve as a reference point while assessing impact of the non-invariance.
+
+All of the conditions considered in this study are listed in Table 1, that shows also the number of iterations completed for each of the conditions.
+
+```{r simulation-conditions, echo=FALSE}
+results %>%
+  group_by(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+           nonInvEffectSize, m) %>%
+  summarise(`iterations completed` = n(),
+            `not converged` = sum(!converged),
+            .groups = "drop") %>%
+  datatable(caption = "Table 1. Number of iterations completed for each of the simulation conditions",
+              rownames = FALSE, filter = "top",
+              options = list(paging = FALSE, searching = TRUE)) %>%
+    formatRound(c("iterations completed"), digits = 0)
+```
+
+## Other simulation parameters
+
+Other simulation parameters, values of which were hold constant across all the simulation conditions, were:
+
+-   `n = 1000` - number of observations within each group,
+-   `ife1 = 0.3` - individual level fixed effect in equation that includes also group level effects,
+-   `ife2 = 0.3` - individual level fixed effect in equation without group level effects,
+-   `corIfe = 0.3` - correlation of individual level fixed effects,
+-   `gfeI = 0.3` - group level fixed effect on the intercept,
+-   `gfeS = 0.2` - group level fixed effect on the slope (between-levels interaction - fixed part),
+-   `greI = 0.3` - group level random effect on the intercept (i.e. its variance),
+-   `greS = 0.2` - group level random effect on the slope (i.e. its variance) (between-levels interaction - random part),
+-   `corIS = 0.15` - correlation of the group level random effects.
+
+In a table below values of unstandardized and standardized loadings are shown for items that were Affected by the non-invariance.
+
+| unstandardized loading - default value (all the invariant items) | non-invarince effect size | unstandardized loading - lower value (random non-invariant items) | unstandardized loading - upper value (random non-invariant items) | standardized loading - lower value (random non-invariant items) | standardized loading - default value (all the invariant items) | standardized loading - upper value (random non-invariant items) |
+|:--------:|:--------:|:--------:|:--------:|:--------:|:--------:|:--------:|
+| 1 | 0.3 | 0.7 | 1.3 | 0.573 | 0.707 | 0,793 |
+| 1 | 0.6 | 0.4 | 1.6 | 0.371 | 0.707 | 0.848 |
+
+: Table 2. Values of the unstandardized and standardized loading parameters used in the simulation
+
+```{r computing_statistics, echo=FALSE, message=FALSE, warning=FALSE}
+pars <- c("ife1", "ife2", "corIfe", "gfeI", "gfeS", "greI", "greS", "covIS")
+parsDescriptions = list(
+  `ife1` = "Individual level fixed effect in equation that includes also group level effects",
+  `ife2` = "Individual level fixed effect in equation without group level effects",
+  `corIfe` = "Correlation of individual level fixed effects",
+  `gfeI` = "Group level fixed effect on the intercept",
+  `gfeS` = "Group level fixed effect on the slope (cross-levels interaction)",
+  `greI` = "Group level random effect on the intercept (i.e. its variance)",
+  `greS` = "Group level random effect on the slope (i.e. its variance)",
+  `covI` = "Covariance of the group level random effects")
+
+resultsStats <- results %>%
+  group_by(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+           nonInvEffectSize, m) %>%
+  summarise(across(ends_with("_pe"),
+                   list(nIter = ~n(),
+                        nNA = ~sum(is.na(.)),
+                        mean = ~mean(., na.rm = TRUE), sd = ~sd(., na.rm = TRUE),
+                        min = ~min(., na.rm = TRUE),
+                        q1 = ~quantile(., 0.25, na.rm = TRUE),
+                        median = ~median(., na.rm = TRUE),
+                        q3 = ~quantile(., 0.75, na.rm = TRUE),
+                        max = ~max(., na.rm = TRUE))),
+            .groups = "drop") %>%
+  pivot_longer(-c(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+                  nonInvEffectSize, m),
+               names_to = c("par", "method", "statistic"),
+               names_pattern = "^(.*)_(mlr|bayes)_pe_(nIter|nNA|mean|sd|min|q1|median|q3|max)$",
+               values_to = "value") %>%
+  pivot_wider(names_from = statistic, values_from = value) %>%
+  left_join(results %>%
+              select(any_of(pars)) %>%
+              distinct() %>%
+              pivot_longer(everything(),
+                           names_to = "par", values_to = "trueValue"),
+            by = "par") %>%
+  select(par, nNonInvItems, pctGroupsAffected, nonInv, invariance,
+         nonInvEffectSize, m, method, nIter, nNA, trueValue, everything()) %>%
+  mutate(method = ifelse(method == "bayes", "Bayes", toupper(method))) %>%
+  arrange(par)
+
+results <- results %>%
+  filter(mlr_errors == "", mlr_warnings == "") %>%
+  mutate(deltaAICConfiguralX1 = AIC_CONFIGURAL_x1 - AIC_METRIC_x1,
+         deltaBICConfiguralX1 =  BIC_CONFIGURAL_x1 - BIC_METRIC_x1,
+         deltaAICCConfiguralX1 =  AICC_CONFIGURAL_x1 - AICC_METRIC_x1,
+         deltaAICConfiguralX2 = AIC_CONFIGURAL_x2 - AIC_METRIC_x2,
+         deltaBICConfiguralX2 =  BIC_CONFIGURAL_x2 - BIC_METRIC_x2,
+         deltaAICCConfiguralX2 =  AICC_CONFIGURAL_x2 - AICC_METRIC_x2,
+         deltaAICConfiguralY = AIC_CONFIGURAL_y - AIC_METRIC_y,
+         deltaBICConfiguralY =  BIC_CONFIGURAL_y - BIC_METRIC_y,
+         deltaAICCConfiguralY =  AICC_CONFIGURAL_y - AICC_METRIC_y,
+         deltaAICMetricX1 = AIC_METRIC_x1 - AIC_SCALAR_x1,
+         deltaBICMetricX1 =  BIC_METRIC_x1 - BIC_SCALAR_x1,
+         deltaAICCMetricX1 =  AICC_METRIC_x1 - AICC_SCALAR_x1,
+         deltaAICMetricX2 = AIC_METRIC_x2 - AIC_SCALAR_x2,
+         deltaBICMetricX2 =  BIC_METRIC_x2 - BIC_SCALAR_x2,
+         deltaAICCMetricX2 =  AICC_METRIC_x2 - AICC_SCALAR_x2,
+         deltaAICMetricY = AIC_METRIC_y - AIC_SCALAR_y,
+         deltaBICMetricY =  BIC_METRIC_y - BIC_SCALAR_y,
+         deltaAICCMetricY =  AICC_METRIC_y - AICC_SCALAR_y) %>%
+  select(nNonInvItems, pctGroupsAffected, nonInv, invariance, nonInvEffectSize,
+         m, iter, starts_with("delta"), matches("_(pe|[lu]95ci)$")) %>%
+  pivot_longer(matches("_(pe|[lu]95ci)$"), names_to = c("par", "what"),
+               names_pattern = "^(.+)_mlr_(.+)$", values_to = "estimate") %>%
+  pivot_wider(names_from = what, values_from = estimate) %>%
+  left_join(results %>%
+              select(ife1:greS, covIS) %>%
+              distinct() %>%
+              pivot_longer(everything(), names_to = "par",
+                           values_to = "value"),
+            by = "par") %>%
+  mutate(error = pe - value,
+         covered = value >= l95ci & value <= u95ci)
+
+resultsInfCriteria <- results %>%
+         select(nNonInvItems:iter, starts_with("delta")) %>%
+         distinct() %>%
+         pivot_longer(starts_with("delta"),
+                      names_pattern = "delta(AIC|AICC|BIC)(Configural|Metric)(X1|X2|Y)",
+                      names_to = c("criterium", "invModel", "variable"),
+                      values_to = "value") %>%
+  left_join(results %>%
+              mutate(relError = pe / value - 1) %>%
+              select(nNonInvItems:iter, par, relError) %>%
+              pivot_wider(names_from = par, values_from = relError,
+                          names_prefix = "relError_"),
+            by = c("nNonInvItems", "pctGroupsAffected", "nonInv", "invariance",
+                   "nonInvEffectSize", "m", "iter"))
+
+# save(results, resultsInfCriteria,
+#      file = "simulation-results-for-secondary-analysis.RData")
+
+resultsAggregates <- results %>%
+  group_by(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+           nonInvEffectSize, m, par) %>%
+  summarise(trueValue = value[1],
+            mean = mean(pe),
+            bias = mean(error),
+            relativeBias = bias / trueValue,
+            MAE = mean(abs(error)),
+            RMSE = mean(error^2)^0.5,
+            SE = sd(pe),
+            meanSE = SE / n()^0.5,
+            coverage = mean(covered),
+            coverageUnbiased = mean(value >= (l95ci - bias) &
+                                      value <= (u95ci - bias)),
+            .groups = "drop") %>%
+  mutate(invarianceToReg = case_when(invariance == "scalar" ~ "scalar",
+                                     TRUE ~ paste0(invariance, nonInvEffectSize,
+                                                   nonInv)))
+# m <- lm(error^2 ~ nNonInvItems * pctGroupsAffected * nonInv * invariance * m,
+#         data = results, subset = par == "gfeS" & invariance != "scalar")
+# library(car)
+# Anova(m)
+```
+
+# General findings
+
+-   Non-invariance introduces positive bias to both individual-level and group-level fixed effects.
+-   Non-invariance deflates coverage of individual-level fixed effects but has no visible impact on coverage of group-level fixed effects (nevertheless with as less as 20 or even 40 groups being analyzed the latter are still a little deflated, even in the case of metric invariance assumptions hold).
+-   Random effects estimates are generally more Affected by the non-invariance, but mostly if it affects the dependent variable and only a little (random effect for the slope) or hardly at all (random effect for the intercept) if it affects independent variables.
+-   For small size of the non-invariance effect (0.3) on values of the measurement model parameters bias and deflation of coverage is rather small, especially if the metric invariance holds.
+-   If invariance affects only the minority of the analyzed groups, ideally no more than 25%, its impact on bias and deflation of coverage rates is also limited, even if the non-invariance effect on values of the measurement model parameters is large (up to 0.6).
+-   Accumulation of adverse conditions can make estimates of the model parameters severely upward biased, but in case of group-level effects it is somehow mitigated by fairly well confidence intervals coverage (i.e. although group-level effects are upward-biased, this is accompanied by proportional inflation of their standard errors).
+
+```{r plotting, echo=FALSE, results='asis', fig.width=10, fig.height=10}
+interpretations <- list(
+  ife1 = "Non-invariance introduces positive bias to the individual fixed effect `ife1` estimate (there is also an interaction with group-level variable and a random effect defined for the same variable in the model), i.e. in case of non-invariance models tend to overestimate the size of the effect. Impact of different dimensions describing magnitude of the non-invariance (size of the non-invariance effect on values of the measurement model parameters, number of non-invariant items, share of groups Affected by the non-invariance, whether the non-invariance affects only the dependent or independent variables or both, whether there is a metric - but not a scalar - non-invariance fulfilled or none invariance at all) tend to interact with each other in such a way that they're strengthening their impact.\n\nNevertheless for moderate non-invariance magnitude (0.3) bias is rather small and in all considered conditions it is below 9% (0.3+0.024 in absolute terms). Also if only non-invariance affects no more than ~25% of the analyzed groups, bias of the individual fixed effect `ife1` is small irrespective the other factors (i.e. even for moderate non-invariance effect size on values of the measurement model parameters).\n\nClearly the most adverse conditions are larger size of the effect of non invariance on the measurement model parameters if the non-invariance affects the dependent variable, or even worse both dependent and independent variables. In such situations, especially if the non-invariance affects large share of the analyzed groups, estimates of the individual fixed effect `ife1` can be severely positively biased - in the worst of the conditions we considered even of ~45% (0.3+0.137 in absolute terms).\n\nDeflated coverage rates follow the size of the bias. However, with the exception of the most adverse conditions described above the coverage is above 87%. It should be noted that in adverse conditions coverage drops larger with the more groups being analyzed.",
+  ife2 = "Impact of the non-invariance on bias of the *purely individual* (in the sense that there are no interactions with group-level variables for the variable it is associated with) effect `ife2` is definitely smaller than for the aforementioned effect `ife1` with the maximum bias being ~17% (0.3+0.052 in absolute terms). Having this in mind the general pattern of relationship between different factors describing the non-invariance magnitude and the bias is quite the same.\n\nHowever, non-invariance appears to have much greater impact on deflation of the confidence intervals coverage of the `ife2`. In the most adverse conditions these can be close to 0 and interestingly for larger effect of the non-invariance on values the measurement model parameters and high share of groups Affected by the non-invariance, coverage is even worse if metric invariance holds than if no invariance holds at all.",
+  corIfe = "Effect of non-invariance on estimates of the correlation between individual level independent variables can be neglected. Not surprisingly non-invariance of the dependent variable has no effect at all on it. Interestingly, confidence intervals coverage is a little deflated in all of the conditions we considered. Nevertheless it is closer to the nominal rate in conditions with larger number of analyzed groups.",
+  gfeI = "Unsurprisingly group-level effect on the intercept is Affected only by the non-invariance in the dependent variable. As in case of individual-level fixed effects non-invariance introduces positive bias to its estimates. Its magnitude is considerably lower comparing to the `ife1` effect, especially in the most adverse conditions. For small size (0.3) of the non-invariance effect on values of the measurement model parameters, the largest bias falls below 6% (0.3+0.016). For no more than 25% of the analyzed groups being Affected by the non-invariance it falls below 4% (0.3+0.010). Moreover, if metric invariance conditions are met bias doesn't exceed 10% (0.3+0.028).\n\nNon-invariance has no visible effect on the coverage of confidence intervals for the group level effect. Nevertheless with only 20 or 40 groups in the analysis coverage is a little deflated.",
+  gfeS = "Cross-levels fixed effect interaction bias is Affected also by non-invariance in the independent variable, however this impact is small. Unless the effect size of the non-invariance on values of parameters of the measurement model with is at least moderate or share of the analyzed groups Affected by non-invariance exceeds 25% the bias is small - below 5% (0.2+0.009 in absolute terms). In the most adverse conditions bias is similar to these of this of the group-level fixed effect on the intercept. The coverage of confidence intervals are generally not visibly Affected by the non-invariance magnitude, but depends on the number of groups in the analysis (the more, the coverage rate closer to the assumed confidence level).",
+  greI = "Estimates of the group-level random effects are the most Affected by the non-invariance, especially if it regards to the dependent variable (or even worse dependent and independent variables at the same time). As in the case of other effects non-invariance results in upward bias, however it should be noted that in the *reference* situation of metric invariance there appears a little downward bias with as few as 20 or even 40 groups covered by the analysis.\n\nThe most important factor seems to be size of the effect of the non-invariance on values of parameters of the measurement model. In the most adverse conditions relative bias can reach 74% (0.3+0.222 in absolute terms). With moderate (0.3) size of this effect relative bias falls below 15% (0.3+0.044 in absolute terms). Possibility of metric invariance conditions being met appears to be of rather little importance with respect to the bias.\n\nConfidence intervals coverage for random effects is slightly deflated even in the *reference* situation of scalar invariance. If the non-invariance affects only the independent variable or the size of the effect of the non-invariance on values of the measurement model is moderate, or the share of groups Affected by the non-invariance is no more than 25%, coverage level is rather similar to this in case of metric invariance. But in case of larger effect of the non-invariance on values of the measurement model affecting the dependent variable coverage decreases sharply with growing share of groups Affected by the non-invariance, reaching value as low as ~8% in the most adverse conditions.",
+  greS = "Group-level random effect for the slope estimates are even more Affected by the non-invariance than those for the intercept. Non-invariance of independent variables is not completely irrelevant in this case, but its importance is definitely lower than the importance of non-invariance of the dependent variable (situation gets worse if both dependent and independent variables are non-invariant). The size of the effect non-invariance has on values of the parameters of the measurement model and number of the Affected items are definitely the most important factors affecting size of the (positive) bias, leveraging the effect of the share of groups Affected by the non-invariance. In the most adverse conditions relative bias is as high as 98% (0.2+0.196 in absolute terms).\n\nAs in the case of the random effect for the intercept confidence intervals coverage is slightly deflated even in the *reference* condition of metric invariance. Quite similar level of coverage exist in almost all of the considered simulation conditions with the exception of larger size of the non-invariance effect on values of the parameters of the measurement model of the dependent variable with larger number of groups in the analysis - in such a case coverage drops sharply with the growing share of groups Affected by the non-invariance.",
+  covIS = "As the other group-level random effects estimates of the covariance between random effects are Affected mostly by the non-invariance in the dependent variable. With large effects of the non-invariance on values of the parameters of the measurement model with no metric invariance assumptions being met and large share of groups Affected by the non- invariance upward bias of this parameter can be tremendous (even above 200% of relative bias). Graphs look much less smooth comparing to those regarding other parameters suggesting very large variance of the estimator. Interestingly, it seems no clear relationships with regards to confidence intervals coverage.")
+
+results_to_plot <- function(results) {
+  bind_rows(results %>%
+              filter(invariance != "scalar"),
+            results %>%
+              filter(invariance == "scalar") %>%
+              select(-nonInv, -nNonInvItems) %>%
+              expand_grid(resultsAggregates %>%
+                            select(nonInv, nNonInvItems) %>%
+                            filter(nNonInvItems > 0) %>%
+                            distinct())) %>%
+    mutate(invariance = factor(invariance,
+                               c("configural", "metric", "scalar"),
+                               c("configural", "metric", "scalar"))) %>%
+    return()
+}
+limitsFe = resultsAggregates %>%
+    filter(par %in% c("ife1", "ife2", "gfeI", "gfeS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE, coverage, coverageUnbiased),
+                     list(min = min, max = max))) %>%
+  as.list()
+limitsRe = resultsAggregates %>%
+    filter(par %in% c("greI", "greS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE, coverage, coverageUnbiased),
+                     list(min = min, max = max))) %>%
+  as.list()
+limits <- list(
+  ife1 = limitsFe,
+  ife2 = limitsFe,
+  corIfe = lapply(limitsFe, function(x) {return(NA)}),
+  gfeI = limitsFe,
+  gfeS = limitsFe,
+  greI = limitsRe,
+  greS = limitsRe,
+  covIS = lapply(limitsFe, function(x) {return(NA)}))
+for (i in pars) {
+  cat("\n\n# ", i, "\n\n", parsDescriptions[[i]], "\n\n", sep = "")
+
+  # plot(ggplot(results_to_plot(resultsStats) %>%
+  #               filter(par == i, method == "MLR"),
+  #             aes(pctGroupsAffected, mean,
+  #                 color = nonInvEffectSize, linetype = invariance)) +
+  #        geom_hline(aes(yintercept = trueValue),
+  #                   color = "black", linetype = "dashed", linewidth = 1.2) +
+  #        geom_point(size = 3) +
+  #        geom_line(linewidth = 1.2) +
+  #        scale_y_continuous("mean estimate") +
+  #        #scale_color_brewer(palette = "Spectral") +
+  #        facet_grid(nNonInvItems + m ~ nonInv, labeller = label_both) +
+  #        ggtitle(paste(i, "- MLR estimation")))
+  cat("\n\n## Bias\n\n")
+  plot(ggplot(results_to_plot(resultsAggregates) %>%
+                filter(par == i),
+              aes(pctGroupsAffected, bias,
+                  color = nonInvEffectSize, linetype = invariance)) +
+         geom_hline(yintercept = 0,
+                    color = "black", linetype = "solid", linewidth = 0.8) +
+         geom_point(size = 3) +
+         geom_line(linewidth = 1.2) +
+         scale_x_continuous(labels = ~sub("\\.[0]+$", "", .)) +
+         scale_y_continuous("Bias",
+                            limits = c(limits[[i]][["bias_min"]],
+                                       limits[[i]][["bias_max"]])) +
+         #scale_color_brewer(palette = "Spectral") +
+         facet_grid(nNonInvItems + m ~ nonInv, labeller = label_both) +
+         ggtitle(paste0("Bias of the ", i, " parameter - MLR estimation"),
+                 subtitle = paste0("(true value of the parameter is ",
+                                   resultsAggregates %>%
+                                     filter(par == i) %>%
+                                     pull(trueValue) %>%
+                                     unique(), ")")))
+  plot(ggplot(results_to_plot(resultsAggregates) %>%
+                filter(par == i),
+              aes(pctGroupsAffected, relativeBias,
+                  color = nonInvEffectSize, linetype = invariance)) +
+         geom_hline(yintercept = 0,
+                    color = "black", linetype = "solid", linewidth = 0.8) +
+         geom_point(size = 3) +
+         geom_line(linewidth = 1.2) +
+         scale_x_continuous(labels = ~sub("\\.[0]+$", "", .)) +
+         scale_y_continuous("Relative bias", labels = ~paste0(100*., "%"),
+                            limits = c(limits[[i]][["relativeBias_min"]],
+                                       limits[[i]][["relativeBias_max"]])) +
+         #scale_color_brewer(palette = "Spectral") +
+         facet_grid(nNonInvItems + m ~ nonInv, labeller = label_both) +
+         ggtitle(paste0("Relative bias of the ", i, " parameter - MLR estimation"),
+                 subtitle = paste0("(true value of the parameter is ",
+                                   resultsAggregates %>%
+                                     filter(par == i) %>%
+                                     pull(trueValue) %>%
+                                     unique(), ")")))
+  cat("\n\n## RMSE\n\n")
+  plot(ggplot(results_to_plot(resultsAggregates) %>%
+                filter(par == i),
+              aes(pctGroupsAffected, RMSE,
+                  color = nonInvEffectSize, linetype = invariance)) +
+         geom_hline(aes(yintercept = RMSE),
+                    data = results_to_plot(resultsAggregates) %>%
+                      filter(par == i, pctGroupsAffected == 0),
+                    color = "black", linetype = "solid", linewidth = 0.8) +
+         geom_point(size = 3) +
+         geom_line(linewidth = 1.2) +
+         scale_x_continuous(labels = ~sub("\\.[0]+$", "", .)) +
+         scale_y_continuous("RMSE",
+                            limits = c(0, limits[[i]][["RMSE_max"]])) +
+         #scale_color_brewer(palette = "Spectral") +
+         facet_grid(nNonInvItems + m ~ nonInv, labeller = label_both) +
+         ggtitle(paste0("RMSE of the ", i, " parameter - MLR estimation"),
+                 subtitle = "Black horizontal line shows RMSE value for the metric invariance condition (i.e. the reference one)."))
+  cat("\n\n## 95% CI coverage\n\n")
+  plot(ggplot(results_to_plot(resultsAggregates) %>%
+                filter(par == i),
+              aes(pctGroupsAffected, coverage,
+                  color = nonInvEffectSize, linetype = invariance)) +
+         geom_hline(yintercept = 0.95,
+                    color = "black", linetype = "solid", linewidth = 0.8) +
+         geom_point(size = 3) +
+         geom_line(linewidth = 1.2) +
+         scale_x_continuous(labels = ~sub("\\.[0]+$", "", .)) +
+         scale_y_continuous("95% CI coverage",
+                            limits = c(limits[[i]][["coverage_min"]], 1),
+                            labels = ~paste0(100*., "%")) +
+         #scale_color_brewer(palette = "Spectral") +
+         facet_grid(nNonInvItems + m ~ nonInv, labeller = label_both) +
+         ggtitle(paste0("95% CI coverage of the ", i,
+                        " parameter - MLR estimation")))
+  cat("\n\n## Unbiased 95% CI coverage\n\n")
+  plot(ggplot(results_to_plot(resultsAggregates) %>%
+                filter(par == i),
+              aes(pctGroupsAffected, coverageUnbiased,
+                  color = nonInvEffectSize, linetype = invariance)) +
+         geom_hline(yintercept = 0.95,
+                    color = "black", linetype = "solid", linewidth = 0.8) +
+         geom_point(size = 3) +
+         geom_line(linewidth = 1.2) +
+         scale_x_continuous(labels = ~sub("\\.[0]+$", "", .)) +
+         scale_y_continuous("95% CI coverage",
+                            limits = c(min(limits[[i]][["coverageUnbiased_min"]], 0.9), 1),
+                            labels = ~paste0(100*., "%")) +
+         #scale_color_brewer(palette = "Spectral") +
+         facet_grid(nNonInvItems + m ~ nonInv, labeller = label_both) +
+         ggtitle(paste0("Unbiased 95% CI coverage of the ", i,
+                        " parameter - MLR estimation")))
+  cat("\n\n## Interpretation\n\n", interpretations[[i]], "\n\n", sep = "")
+}
+```
+
+# Table of summary statistics
+
+```{r summary-statistics, echo=FALSE}
+resultsAggregates %>%
+         select(par, everything(), -invarianceToReg) %>%
+         datatable(caption = paste0("Table ", 2 + which(pars == i),
+                                    ". Summary statistics for the parameter ", i),
+                   rownames = FALSE, filter = "top",
+                   options = list(paging = FALSE, searching = TRUE)) %>%
+         formatRound(c("mean", "bias", "MAE", "RMSE", "SE"), digits = 3) %>%
+         formatPercentage(c("relativeBias", "coverage", "coverageUnbiased"),
+                          digits = 1) %>%
+         formatPercentage(c("meanSE"), digits = 4)
+```

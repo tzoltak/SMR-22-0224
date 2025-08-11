@@ -1,0 +1,390 @@
+---
+title: "Challenges in Multilevel Modeling: Cross-Group Measurement Noninvariance and Measurement Errors. A Monte Carlo Simulation Study<br/><br/>Appendix 3: Detailed results of analysis using factor scores in noninvariant conditions"
+author: "Artur Pokropek, Tomasz Żółtak, Eldad Davidov, Bart Meuleman and Peter Schmidt"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+library(DT)
+
+results <- read.csv("multilevelNonInvarianceResults_obsInvariant-noninvariant.csv") %>%
+  filter(nItems == 15L) %>%
+  mutate(succeeded = observed_errors %in% c("", NA_character_) &
+           observed_warnings %in% c("", NA_character_),
+         invariance = case_when(difLambda == 0 & difTau == 0 ~ "scalar",
+                                difLambda == 0 & difTau != 0 ~ "metric",
+                                TRUE ~ "configural") %>%
+           factor(c("configural", "metric", "scalar")),
+         nonInvEffectSize = factor(difTau),
+         alpha = nItems*lambda^2/(1 + lambda^2) / 
+           (1 + (nItems - 1)*lambda^2 / (1 + lambda^2)))
+```
+
+# Simulation conditions
+
+## Manipulated parameters
+
+Simulation conditions were defined by crossing several factors:
+
+-   Number of noninvariant items (in groups that are affected by the noninvariance): 5 or 10 (i.e. one-third or two-thirds);
+-   Share of groups affected by the noninvariance: 0, 0.25, 0.5, 0.75, 1 (all);
+-   Which variables are affected by the noninvariance: 1) all, 2) only independent variables, 3) only the dependent variable;
+-   Type of the noninvariance: metric or scalar;
+-   Size of the noninvariance effect: 0.3 or 0.6;
+    -   In case of scalar invariance or lack of even a scalar invariance this value was added to or subtracted from the *invariant* value of intercept parameter of noninvariant items (in groups that were affected by the noninvariance); moreover, in the absence of even scalar invariance, this value was also added to or subtracted from the *invariant* value of unstandardized loading parameter of noninvariant items (in groups that were affected by the noninvariance);
+-   Number of groups in the analysis: 20 or 40.
+
+Moreover, two additional conditions were defined to cover metric invariance for 20 and 40 groups in the analysis. These two specific conditions serve as a reference point while assessing impact of the noninvariance.
+
+## Other parameters
+
+Other simulation parameters, values of which were hold constant across all the simulation conditions, were:
+
+-   Number of observations within each group: 1000,
+-   Unstandardized factor loading (the same for all observed indicators): 1 (which corresponds to a standardized value of 0.707),
+-   Intercept of observed indicators (the same for all observed indicators): 0,
+-   Individual level fixed effect in equation that includes also group level effects ($γ_{10}$): 0.3,
+-   Individual level fixed effect in equation without group level effects ($γ_{20}$): 0.3,
+-   Correlation of individual level fixed effects ($ρ$): 0.3,
+-   Group level fixed effect on the intercept: 0.3 ($γ_{01}$),
+-   Group level fixed effect on the slope (between-levels interaction - fixed part, $γ_{11}$): 0.2,
+-   Group level random effect on the intercept (i.e. its standard deviation,  $\sqrt{τ_{00}}$): 0.3,
+-   Group level random effect on the slope (i.e. its standard deviation) (between-levels interaction - random part, $\sqrt{τ_{11}}$): 0.2,
+-   Correlation of the group level random effects ${τ_{01}}\over{\sqrt{τ_{00}τ_{11}}}$: 0.15,
+-   Number of items (observed indicators) for each latent trait: 15.
+
+## Number of iterations
+
+For each simulation condition, 1000 iterations were performed.
+
+```{r computing_statistics, message=FALSE, warning=FALSE}
+pars <- c("ife1", "ife2", "gfeI", "gfeS", "greI", "greS", "covIS")
+parsDescriptions = list(
+  `ife1` = "Individual-level fixed effect ($γ_{10}$)",
+  `ife2` = "Individual-level fixed effect ($γ_{20}$)",
+  `gfeI` = "Group-level fixed effect on the intercept ($γ_{01}$)",
+  `gfeS` = "Group-level fixed effect on the slope (cross-level interaction, $γ_{11}$)",
+  `greI` = "The standard deviation of group-level random effect on the intercept ($\\sqrt{τ_{00}}$)",
+  `greS` = "The standard deviation of group-level random effects on the slope ($\\sqrt{τ_{11}}$)")
+
+resultsStats <- results %>%
+  group_by(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+           nonInvEffectSize, m) %>%
+  summarise(across(ends_with("_pe"),
+                   list(nIter = ~n(),
+                        nNA = ~sum(is.na(.)),
+                        mean = ~mean(., na.rm = TRUE),
+                        sd = ~sd(., na.rm = TRUE),
+                        min = ~min(., na.rm = TRUE),
+                        q1 = ~quantile(., 0.25, na.rm = TRUE),
+                        median = ~median(., na.rm = TRUE),
+                        q3 = ~quantile(., 0.75, na.rm = TRUE),
+                        max = ~max(., na.rm = TRUE))),
+            .groups = "drop") %>%
+  pivot_longer(-c(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+                  nonInvEffectSize, m),
+               names_to = c("par", "method", "statistic"),
+               names_pattern = "^(.*)_(obs)_pe_(nIter|nNA|mean|sd|min|q1|median|q3|max)$",
+               values_to = "value") %>%
+  pivot_wider(names_from = statistic, values_from = value) %>%
+  left_join(results %>%
+              select(any_of(pars)) %>%
+              distinct() %>%
+              pivot_longer(everything(),
+                           names_to = "par", values_to = "trueValue"),
+            by = "par") %>%
+  select(par, nNonInvItems, pctGroupsAffected, nonInv, invariance,
+         nonInvEffectSize, m, method, nIter, nNA, trueValue, everything()) %>%
+  mutate(par = factor(par, pars)) %>%
+  arrange(par)
+
+results <- results %>%
+  filter(observed_errors %in% c("", NA_character_),
+         observed_warnings %in% c("", NA_character_)) %>%
+  select(nNonInvItems, pctGroupsAffected, nonInv, invariance, nonInvEffectSize,
+         m, iter, starts_with("delta"),
+         matches("_(pe|[lu]95ci_prof|[lu]95ci_appr)$")) %>%
+  pivot_longer(matches("_(pe|[lu]95ci_prof|[lu]95ci_appr)$"),
+               names_to = c("par", "what"),
+               names_pattern = "^(.+)_obs_(.+)$", values_to = "estimate") %>%
+  pivot_wider(names_from = what, values_from = estimate) %>%
+  left_join(results %>%
+              select(ife1:greS, covIS, -corIfe) %>%
+              distinct() %>%
+              pivot_longer(everything(), names_to = "par",
+                           values_to = "value"),
+            by = "par") %>%
+  mutate(error = pe - value,
+         covered_prof = value >= l95ci_prof & value <= u95ci_prof,
+         covered_appr = value >= l95ci_appr & value <= u95ci_appr)
+
+resultsAggregates <- results %>%
+  group_by(nNonInvItems, pctGroupsAffected, nonInv, invariance,
+           nonInvEffectSize, m, par) %>%
+  summarise(trueValue = value[1],
+            mean = mean(pe),
+            bias = mean(error),
+            relativeBias = bias / trueValue,
+            MAE = mean(abs(error)),
+            RMSE = mean(error^2)^0.5,
+            coverage_prof = mean(covered_prof),
+            coverage_appr = mean(covered_appr),
+            SE = sd(pe),
+            meanSE = SE / n()^0.5,
+            coverageUnbiased_prof = mean(value >= (l95ci_prof - bias) &
+                                           value <= (u95ci_prof - bias)),
+            coverageUnbiased_appr = mean(value >= (l95ci_appr - bias) &
+                                           value <= (u95ci_appr - bias)),
+            .groups = "drop")
+```
+
+
+```{r plotting_setup}
+baseSize = 18
+
+results_to_plot <- function(results) {
+  bind_rows(results %>%
+              filter(invariance != "scalar"),
+            results %>%
+              filter(invariance == "scalar") %>%
+              select(-nonInv, -nNonInvItems) %>%
+              expand_grid(resultsAggregates %>%
+                            select(nonInv, nNonInvItems) %>%
+                            filter(nNonInvItems > 0) %>%
+                            distinct())) %>%
+    mutate(invariance = factor(invariance,
+                               c("configural", "metric", "scalar"),
+                               c("configural", "metric", "scalar"))) %>%
+    return()
+}
+limitsFe = resultsAggregates %>%
+    filter(par %in% c("ife1", "ife2", "gfeI", "gfeS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE,
+                       coverage_prof, coverage_appr,
+                       coverageUnbiased_prof, coverageUnbiased_appr),
+                     list(min = min, max = max))) %>%
+  as.list()
+limitsRe = resultsAggregates %>%
+    filter(par %in% c("greI", "greS")) %>%
+    summarise(across(c(mean, bias, relativeBias, MAE, RMSE,
+                       coverage_prof, coverageUnbiased_prof),
+                     list(min = min, max = max))) %>%
+  as.list()
+limits <- list(
+  ife1 = limitsFe,
+  ife2 = limitsFe,
+  gfeI = limitsFe,
+  gfeS = limitsFe,
+  greI = limitsRe,
+  greS = limitsRe,
+  covIS = lapply(limitsFe, function(x) {return(NA)}))
+```
+
+# Relative bias - graphs
+
+```{r plotting_bias, results='asis', fig.width=10, fig.height=10}
+for (i in names(parsDescriptions)) {
+  cat("\n\n## ", parsDescriptions[[i]], "\n\n", sep = "")
+
+  prb <- ggplot(results_to_plot(resultsAggregates) %>%
+                  filter(par == i) %>%
+                  mutate(invariance = factor(invariance,
+                                             c("metric", "configural")),
+                         nonInv = paste0("\n", nonInv)) %>%
+                  rename(`Non-inv. items` = nNonInvItems,
+                         `noninvariance` = nonInv,
+                         `Groups` = m),
+                aes(pctGroupsAffected, relativeBias,
+                    color = nonInvEffectSize, shape = nonInvEffectSize)) +
+    geom_hline(yintercept = 0,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 3) +
+    geom_line(linewidth = 1.2, data = ~filter(., invariance != "scalar"),
+              aes(linetype = invariance)) +
+    scale_x_continuous("Share of groups affected by noninvariance",
+                       labels = ~sub("\\.[0]+$", "", .)) +
+    scale_y_continuous("Relative bias", labels = ~paste0(100*., "%"),
+                       limits = c(limits[[i]][["relativeBias_min"]],
+                                  limits[[i]][["relativeBias_max"]])) +
+    scale_colour_manual("Size of\nnoninvariance\neffect",
+                        values = grey(c(0, 0.2, 0.5))) +
+    scale_shape("Size of\nnoninvariance\neffect") +
+    scale_linetype("Invariance") +
+    facet_grid(vars(`Non-inv. items`, `Groups`),
+               vars(`noninvariance`), labeller = label_both) +
+    ggtitle(paste0("Relative bias")) +
+    theme_bw(base_size = baseSize)
+  plot(prb)
+}
+```
+
+# Coverage of unbiased 95% CIs - graphs
+
+```{r plotting_coverage_unbiased, results='asis', fig.width=10, fig.height=10}
+for (i in names(parsDescriptions)) {
+  cat("\n\n## ", parsDescriptions[[i]], "\n\n", sep = "")
+
+  pucic <- ggplot(results_to_plot(resultsAggregates) %>%
+                    filter(par == i) %>%
+                    mutate(invariance = factor(invariance,
+                                               c("metric", "configural")),
+                           nonInv = paste0("\n", nonInv)) %>%
+                    rename(`Non-inv. items` = nNonInvItems,
+                           `noninvariance` = nonInv,
+                           `Groups` = m),
+                  aes(pctGroupsAffected, coverageUnbiased_prof,
+                      color = nonInvEffectSize, shape = nonInvEffectSize)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 3) +
+    geom_line(linewidth = 1.2, data = ~filter(., invariance != "scalar"),
+              aes(linetype = invariance)) +
+    scale_x_continuous("Share of groups affected by noninvariance",
+                       labels = ~sub("\\.[0]+$", "", .)) +
+    scale_y_continuous("Unbiased 95% CI coverage",
+                       limits = c(min(limits[[i]][["coverageUnbiased_prof_min"]], 0.9), 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Size of\nnoninvariance\neffect",
+                        values = grey(c(0, 0.2, 0.5))) +
+    scale_shape("Size of\nnoninvariance\neffect") +
+    scale_linetype("Invariance") +
+    facet_grid(vars(`Non-inv. items`, `Groups`),
+               vars(`noninvariance`), labeller = label_both) +
+    ggtitle(paste0("Unbiased 95% CI coverage")) +
+    theme_bw(base_size = baseSize)
+  plot(pucic)
+}
+```
+
+# Coverage of 95% CIs - graphs
+
+```{r plotting_coverage, results='asis', fig.width=10, fig.height=10}
+for (i in names(parsDescriptions)) {
+  cat("\n\n## ", parsDescriptions[[i]], "\n\n", sep = "")
+
+  pucic <- ggplot(results_to_plot(resultsAggregates) %>%
+                    filter(par == i) %>%
+                    mutate(invariance = factor(invariance,
+                                               c("metric", "configural")),
+                           nonInv = paste0("\n", nonInv)) %>%
+                    rename(`Non-inv. items` = nNonInvItems,
+                           `noninvariance` = nonInv,
+                           `Groups` = m),
+                  aes(pctGroupsAffected, coverage_prof,
+                      color = nonInvEffectSize, shape = nonInvEffectSize)) +
+    geom_hline(yintercept = 0.95,
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 3) +
+    geom_line(linewidth = 1.2, data = ~filter(., invariance != "scalar"),
+              aes(linetype = invariance)) +
+    scale_x_continuous("Share of groups affected by noninvariance",
+                       labels = ~sub("\\.[0]+$", "", .)) +
+    scale_y_continuous("95% CI coverage",
+                       limits = c(min(limits[[i]][["coverage_prof_min"]], 0.9), 1),
+                       labels = ~paste0(100*., "%")) +
+    scale_colour_manual("Size of\nnoninvariance\neffect",
+                        values = grey(c(0, 0.2, 0.5))) +
+    scale_shape("Size of\nnoninvariance\neffect") +
+    scale_linetype("Invariance") +
+    facet_grid(vars(`Non-inv. items`, `Groups`),
+               vars(`noninvariance`), labeller = label_both) +
+    ggtitle(paste0("95% CI coverage")) +
+    theme_bw(base_size = baseSize)
+  plot(pucic)
+}
+```
+
+# RMSE - graphs
+
+```{r plotting_rrmse, results='asis', fig.width=10, fig.height=10}
+for (i in names(parsDescriptions)) {
+  cat("\n\n## ", parsDescriptions[[i]], "\n\n", sep = "")
+
+  prmse <- ggplot(results_to_plot(resultsAggregates) %>%
+                    filter(par == i) %>%
+                    mutate(invariance = factor(invariance, c("metric", "configural")),
+                           nonInv = paste0("\n", nonInv)) %>%
+                    rename(`Non-inv. items` = nNonInvItems,
+                           `noninvariance` = nonInv,
+                           `Groups` = m),
+                  aes(pctGroupsAffected, RMSE,
+                      color = nonInvEffectSize, shape = nonInvEffectSize)) +
+    geom_hline(aes(yintercept = RMSE),
+               data = results_to_plot(resultsAggregates) %>%
+                 filter(par == i, pctGroupsAffected == 0) %>% 
+                 rename(`Groups` = m),
+               color = "black", linetype = "solid", linewidth = 0.8) +
+    geom_point(size = 3) +
+    geom_line(linewidth = 1.2, data = ~filter(., invariance != "scalar"),
+              aes(linetype = invariance)) +
+    scale_x_continuous("Share of groups affected by noninvariance",
+                       labels = ~sub("\\.[0]+$", "", .)) +
+    scale_y_continuous("RMSE",
+                       limits = c(0, limits[[i]][["RMSE_max"]])) +
+    scale_colour_manual("Size of\nnoninvariance\neffect",
+                        values = grey(c(0, 0.2, 0.5))) +
+    scale_shape("Size of\nnoninvariance\neffect") +
+    scale_linetype("Invariance") +
+    facet_grid(vars(`Non-inv. items`, `Groups`),
+               vars(`noninvariance`), labeller = label_both) +
+    ggtitle(paste0("RMSE")) +
+    theme_bw(base_size = baseSize)
+  plot(prmse)
+}
+```
+
+# Table of summary statistics
+
+```{r summary-statistics}
+tab <- resultsAggregates %>%
+  mutate(par = factor(par,
+                      c("ife1", "ife2", "gfeI", "gfeS", "greI", "greS",
+                        "covIS", "corIfe"),
+                      c("γ_10", "γ_20", "γ_01", "γ_11", "sqrt(τ_00)",
+                        "sqrt(τ_11)", "τ_01/sqrt(τ_00 τ_11)", "ρ")),
+         nonInv = factor(nonInv, c("all", "dependent", "independent")),
+         across(c(m, pctGroupsAffected, nNonInvItems, nonInvEffectSize),
+                factor)) %>%
+  arrange(par) %>%
+  select(Parameter = par, "True value" = trueValue,
+         "Number of groups" = m, "Type of noninvariance" = invariance,
+         "Which latent variables are noninvariant" = nonInv,
+         "Pct. groups affected by noninvariance" = pctGroupsAffected,
+         "Number of noninvariant items" = nNonInvItems,
+         "noninvariance effect size" = nonInvEffectSize,
+         "Mean estimated value" = mean,
+         Bias = bias, "Relative bias" = relativeBias,
+         MAE, RMSE,
+         "Coverage of 95% profiled CIs" = coverage_prof,
+         "Coverage of 95% approx. t distrib. CIs" = coverage_appr,
+         "Coverage of bias-corrected 95% profiled CIs" = coverageUnbiased_prof,
+         "Coverage of bias-corrected 95% approx. t distrib. CIs" =
+           coverageUnbiased_appr,
+         "Standard deviation of point estimates" = SE,
+         "Mean estimated value SE" = meanSE)
+write.csv(tab, "appendix4-detailed-results.csv", row.names = FALSE, na = "")
+datatable(tab,
+          caption = "Table A3. Summary statistics of parameters across simulation conditions - analysis using factor scores in noninvariant conditions",
+          rownames = FALSE, filter = "top",
+          options = list(paging = FALSE, searching = TRUE)) %>%
+  formatRound(c("Pct. groups affected by noninvariance"), digits = 2) %>%
+  formatRound(c("noninvariance effect size"), digits = 1) %>%
+  formatRound(c("Mean estimated value", "Bias", "MAE", "RMSE",
+                "Standard deviation of point estimates"),
+              digits = 3) %>%
+  formatRound(c("Mean estimated value SE"), digits = 4) %>%
+  formatPercentage(c("Relative bias", "Coverage of 95% profiled CIs",
+                     "Coverage of 95% approx. t distrib. CIs",
+                     "Coverage of bias-corrected 95% profiled CIs",
+                     "Coverage of bias-corrected 95% approx. t distrib. CIs"),
+                   digits = 1)
+```

@@ -1,0 +1,216 @@
+---
+title: "Analysis of the simulation results - using information criteria to predict parameter error size"
+author: "Tomasz Żółtak"
+date: "18.05.2022"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, fig.width = 8, fig.height = 8)
+library(car)
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(DT)
+
+load("simulation-results-for-secondary-analysis.RData")
+results <- results  %>%
+  mutate(condition = paste0(nNonInvItems,
+                            pctGroupsAffected,
+                            nonInv,
+                            invariance,
+                            nonInvEffectSize,
+                            m),
+         relError = error / value)
+
+pars <- c("ife1", "ife2", "corIfe", "gfeI", "gfeS", "greI", "greS", "covIS") %>%
+  setNames(., .)
+parsDescriptions = list(
+  `ife1` = "Individual level fixed effect in equation that includes also group level effects",
+  `ife2` = "Individual level fixed effect in equation without group level effects",
+  `corIfe` = "Correlation of individual level fixed effects",
+  `gfeI` = "Group level fixed effect on the intercept",
+  `gfeS` = "Group level fixed effect on the slope (cross-levels interaction)",
+  `greI` = "Group level random effect on the intercept (i.e. its variance)",
+  `greS` = "Group level random effect on the slope (i.e. its variance)",
+  `covI` = "Covariance of the group level random effects")
+```
+
+# Distributions of differences between information criteria
+
+```{r results='asis', warning=FALSE}
+for (s in c("X1", "X2", "Y")) {
+  cat("\n\n##", s, "\n\n")
+  cat("### AIC\n\n")
+  plot(ggplot(resultsInfCriteria %>%
+                filter(criterium == "AIC",
+                       variable == s,
+                       nNonInvItems > 0,
+                       nonInv != ifelse(s == "Y", "independent", "dependent")),
+              aes(value, after_stat(scaled),
+                  color = nonInvEffectSize, linetype = invModel)) +
+         geom_density(size = 1) +
+         scale_x_continuous("deltaAIC", limits = c(-15000, NA),
+                            oob = scales::oob_keep) +
+         facet_grid(vars(nNonInvItems, m), vars(invariance, nonInv),
+                    labeller = label_both) +
+         ggtitle(paste0(s, ": change in AIC while turning to a less restrictive model")))
+  plot(ggplot(resultsInfCriteria %>%
+                filter(criterium == "AIC",
+                       variable == s,
+                       nNonInvItems > 0,
+                       nonInv != ifelse(s == "Y", "independent", "dependent")),
+              aes(value, after_stat(scaled),
+                  color = nonInvEffectSize, linetype = invModel)) +
+         geom_density(size = 1) +
+         geom_vline(xintercept = 0) +
+         scale_x_continuous("deltaAIC", limits = c(-400, NA),
+                            oob = scales::oob_keep) +
+         facet_grid(vars(nNonInvItems, m), vars(invariance, nonInv),
+                    labeller = label_both) +
+         ggtitle(paste0(s, ": change in AIC while turning to a less restrictive model\nzoom on the 'near 0' change")))
+  cat("\n\n### BIC\n\n")
+    plot(ggplot(resultsInfCriteria %>%
+                filter(criterium == "BIC",
+                       variable == s,
+                       nNonInvItems > 0,
+                       nonInv != ifelse(s == "Y", "independent", "dependent")),
+              aes(value, after_stat(scaled),
+                  color = nonInvEffectSize, linetype = invModel)) +
+         geom_density(size = 1) +
+         scale_x_continuous("deltaAIC", limits = c(-15000, NA),
+                            oob = scales::oob_keep) +
+         facet_grid(vars(nNonInvItems, m), vars(invariance, nonInv),
+                    labeller = label_both) +
+         ggtitle(paste0(s, ": change in BIC while turning to a less restrictive model")))
+  plot(ggplot(resultsInfCriteria %>%
+                filter(criterium == "BIC",
+                       variable == s,
+                       nNonInvItems > 0,
+                       nonInv != ifelse(s == "Y", "independent", "dependent")),
+              aes(value, after_stat(scaled),
+                  color = nonInvEffectSize, linetype = invModel)) +
+         geom_density(size = 1) +
+         geom_vline(xintercept = 0) +
+         scale_x_continuous("deltaAIC", limits = c(-1000, NA),
+                            oob = scales::oob_keep) +
+         facet_grid(vars(nNonInvItems, m), vars(invariance, nonInv),
+                    labeller = label_both) +
+         ggtitle(paste0(s, ": change in BIC while turning to a less restrictive model\n zoom on the 'near 0' change")))
+}
+```
+
+# Predicting parameter error size
+
+## R-squared
+
+```{r}
+rsq <- function(data, depVar, criterion) {
+  pars <- unique(data$par)
+  
+  mavT0 <- lapply(pars,
+                  function(x, data, depVar, criterion) {
+                    lm(as.formula(paste0(
+                      depVar, " ~ I(delta", criterion,
+                      "ConfiguralX1 < 0) + I(delta", criterion,
+                      "ConfiguralX2 < 0) + I(delta", criterion,
+                      "ConfiguralY < 0) + I(delta", criterion,
+                      "MetricX1 < 0) + I(delta", criterion,
+                      "MetricX2 < 0) + I(delta", criterion, "MetricY < 0)")),
+                      data = data %>% filter(par == x))
+                  }, data = data, depVar = depVar, criterion = criterion)
+  mavNI <- lapply(pars,
+                  function(x, data, depVar, criterion) {
+                    lm(as.formula(paste0(
+                      depVar, " ~ delta", criterion,
+                      "ConfiguralX1 + delta", criterion,
+                      "ConfiguralX2 + delta", criterion,
+                      "ConfiguralY + delta", criterion,
+                      "MetricX1 + delta", criterion,
+                      "MetricX2 + delta", criterion, "MetricY")),
+                      data = data %>% filter(par == x))
+                  }, data = data, depVar = depVar, criterion = criterion)
+  mavSI <- lapply(pars,
+                  function(x, data, depVar, criterion) {
+                    lm(as.formula(paste0(
+                      depVar, " ~ delta", criterion,
+                      "ConfiguralX1 * delta", criterion,
+                      "ConfiguralX2 * delta", criterion,
+                      "ConfiguralY + delta", criterion,
+                      "MetricX1 * delta", criterion,
+                      "MetricX2 * delta", criterion, "MetricY")),
+                      data = data %>% filter(par == x))
+                  }, data = data, depVar = depVar, criterion = criterion)
+  mavFI <- lapply(pars,
+                  function(x, data, depVar, criterion) {
+                    lm(as.formula(paste0(
+                      depVar, " ~ delta", criterion,
+                      "ConfiguralX1 * delta", criterion,
+                      "ConfiguralX2 * delta", criterion,
+                      "ConfiguralY * delta", criterion,
+                      "MetricX1 * delta", criterion,
+                      "MetricX2 * delta", criterion, "MetricY")),
+                      data = data %>% filter(par == x))
+                  }, data = data, depVar = depVar, criterion = criterion)
+  mavCond <- lapply(pars,
+                    function(x, data, depVar) {
+                      lm(as.formula(paste0(
+                        depVar, " ~ condition")),
+                        data = data %>% filter(par == x))
+                    }, data = data, depVar = depVar)
+  mavCondFI <- lapply(pars,
+                      function(x, data, depVar, criterion) {
+                        lm(as.formula(paste0(
+                          depVar, " ~ condition + delta", criterion,
+                          "ConfiguralX1 * delta", criterion,
+                          "ConfiguralX2 * delta", criterion,
+                          "ConfiguralY * delta", criterion,
+                          "MetricX1 * delta", criterion,
+                          "MetricX2 * delta", criterion, "MetricY")),
+                          data = data %>% filter(par == x))
+                      }, data = data, depVar = depVar, criterion = criterion)
+  data.frame(par = pars,
+             thresholds0 = sapply(mavT0, function(x) return(summary(x)$r.squared)),
+             noInteractions = sapply(mavNI, function(x) return(summary(x)$r.squared)),
+             someInteractions = sapply(mavSI, function(x) return(summary(x)$r.squared)),
+             fullInteractions = sapply(mavFI, function(x) return(summary(x)$r.squared)),
+             simConditions = sapply(mavCond, function(x) return(summary(x)$r.squared)),
+             simCondFullInteract =
+               sapply(mavCondFI, function(x) return(summary(x)$r.squared))) %>%
+    return()
+}
+rSquared <- expand_grid(depVar = c("error", "relError", "I(error^2)"),
+                        criterion = c("AIC", "AICC", "BIC")) %>%
+  group_by(depVar, criterion) %>%
+  summarise(rsq(results, depVar, criterion),
+            .groups = "drop")
+rSquared %>%
+  select(par, depVar, criterion, everything()) %>%
+  mutate(par = factor(par, unique(par)),
+         depVar = factor(depVar, unique(depVar)),
+         criterion = factor(criterion, unique(criterion))) %>%
+  datatable(caption = "R-squared in regressions predicting different transformations of error using differences in a given information criterion",
+            filter = "top", options = list(paging = FALSE)) %>%
+  formatRound(4:9, digits = 3)
+```
+
+## Graphical illustrations
+
+```{r results='asis', message=FALSE}
+for (p in pars) {
+  cat("\n\n###", p, "\n\n")
+  plot(ggplot(results %>%
+                filter(par == p),
+              aes(deltaBICConfiguralY, relError)) +
+         geom_bin_2d() +
+         geom_hline(yintercept = 0, size = 1) +
+         geom_smooth(se = FALSE) +
+         facet_grid(vars(cut_number(deltaBICConfiguralX1, 4)),
+                    vars(cut_number(deltaBICConfiguralX2, 4))) +
+         ggtitle(p,
+                 subtitle = "on panels: deltaBICConfiguralX1 (rows) & deltaBICConfiguralX2 (cols)"))
+}
+```
